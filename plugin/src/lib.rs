@@ -1,0 +1,344 @@
+use std::{
+    ffi::CString,
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::Duration,
+};
+
+use nih_plug::prelude::*;
+use nih_plug_egui::{
+    create_egui_editor,
+    egui::{self, Color32, ColorImage, TextureHandle, TextureOptions, Vec2},
+    EguiState,
+};
+
+const FRAME_WIDTH: usize = 640;
+const FRAME_HEIGHT: usize = 400;
+const FRAME_PIXELS: usize = FRAME_WIDTH * FRAME_HEIGHT;
+const EMBEDDED_WAD: &[u8] = include_bytes!(env!("DOOM_WAD_PATH"));
+
+fn embedded_wad_path() -> Result<String, String> {
+    let path: PathBuf = std::env::temp_dir().join(format!("doomfl-freedoom1-{}.wad", std::process::id()));
+    if !path.is_file() {
+        fs::write(&path, EMBEDDED_WAD).map_err(|error| format!("Could not unpack the built-in game data: {error}"))?;
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
+extern "C" {
+    fn doomfl_engine_init(wad_path: *const std::ffi::c_char) -> i32;
+    fn doomfl_engine_tick() -> i32;
+    fn doomfl_copy_frame(destination: *mut u32, pixel_count: usize);
+    fn doomfl_push_key(key: u8, pressed: i32);
+    fn doomfl_push_mouse(dx: i32, dy: i32, buttons: i32);
+    fn doomfl_audio_pull_frame(host_rate: f32, left: *mut f32, right: *mut f32);
+    fn doomfl_engine_shutdown();
+}
+
+struct GameRuntime {
+    started: AtomicBool,
+    running: Arc<AtomicBool>,
+    thread: std::sync::Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl Default for GameRuntime {
+    fn default() -> Self {
+        Self {
+            started: AtomicBool::new(false),
+            running: Arc::new(AtomicBool::new(false)),
+            thread: std::sync::Mutex::new(None),
+        }
+    }
+}
+
+impl GameRuntime {
+    fn start(&self, wad_path: String, editor_state: Arc<EguiState>) -> Result<(), String> {
+        if !Path::new(&wad_path).is_file() {
+            return Err("WAD file not found. Enter the full path to DOOM.WAD or FREEDOOM1.WAD.".into());
+        }
+        let wad = CString::new(wad_path).map_err(|_| "The WAD path contains an invalid zero byte.")?;
+        if self.started.swap(true, Ordering::AcqRel) {
+            return Err("The engine has already been started in this plugin instance.".into());
+        }
+        self.running.store(true, Ordering::Release);
+        let running = self.running.clone();
+        let handle = thread::Builder::new()
+            .name("N-DOOM engine".into())
+            .spawn(move || {
+                let initialized = unsafe { doomfl_engine_init(wad.as_ptr()) };
+                if initialized == 0 {
+                    running.store(false, Ordering::Release);
+                    return;
+                }
+                while running.load(Ordering::Acquire) {
+                    if editor_state.is_open() {
+                        if unsafe { doomfl_engine_tick() } == 0 {
+                            running.store(false, Ordering::Release);
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(1));
+                    } else {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                }
+                unsafe { doomfl_engine_shutdown() };
+            })
+            .map_err(|error| {
+                self.running.store(false, Ordering::Release);
+                self.started.store(false, Ordering::Release);
+                format!("Could not start the game thread: {error}")
+            })?;
+        if let Ok(mut slot) = self.thread.lock() {
+            *slot = Some(handle);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct DoomGui {
+    wad_path: String,
+    status: String,
+    texture: Option<TextureHandle>,
+    frame: Vec<u32>,
+    ctrl_down: bool,
+}
+
+struct DoomFl {
+    params: Arc<DoomParams>,
+    runtime: Arc<GameRuntime>,
+    wad_path: Option<String>,
+    sample_rate: f32,
+}
+
+#[derive(Params)]
+struct DoomParams {
+    #[persist = "editor-state"]
+    editor_state: Arc<EguiState>,
+}
+
+impl Default for DoomFl {
+    fn default() -> Self {
+        // EguiState::from_size() already returns an Arc<EguiState>.
+        let editor_state = EguiState::from_size(960, 760);
+        let runtime = Arc::new(GameRuntime::default());
+        // Do not start the native engine while the host is merely scanning or
+        // instantiating the plugin. Start it on the first actual editor frame.
+        let wad_path = embedded_wad_path().ok();
+        Self {
+            params: Arc::new(DoomParams { editor_state }),
+            runtime,
+            wad_path,
+            sample_rate: 44100.0,
+        }
+    }
+}
+
+impl Drop for DoomFl {
+    fn drop(&mut self) {
+        self.runtime.running.store(false, Ordering::Release);
+        if let Ok(mut slot) = self.runtime.thread.lock() {
+            if let Some(handle) = slot.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+fn doom_key(key: egui::Key) -> Option<u8> {
+    use egui::Key::*;
+    Some(match key {
+        ArrowRight => 0xae,
+        ArrowLeft => 0xac,
+        ArrowUp => 0xad,
+        ArrowDown => 0xaf,
+        Escape => 27,
+        Enter => 13,
+        Tab => 9,
+        Space => 0xa2,
+        W => b'w',
+        A => b'a',
+        S => b's',
+        D => b'd',
+        E => b'e',
+        Q => b'q',
+        F => b'f',
+        R => b'r',
+        _ => return None,
+    })
+}
+
+impl Plugin for DoomFl {
+    const NAME: &'static str = "N-DOOM";
+    const VENDOR: &'static str = "WhiteDorikk";
+    const URL: &'static str = "https://github.com/whitedorikk/DOOM-FL";
+    const EMAIL: &'static str = "";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: std::num::NonZeroU32::new(2),
+        main_output_channels: std::num::NonZeroU32::new(2),
+        ..AudioIOLayout::const_default()
+    }];
+
+    type SysExMessage = ();
+    type BackgroundTask = ();
+
+    fn params(&self) -> Arc<dyn Params> {
+        self.params.clone()
+    }
+
+    fn initialize(
+        &mut self,
+        _audio_io_layout: &AudioIOLayout,
+        buffer_config: &BufferConfig,
+        _context: &mut impl InitContext<Self>,
+    ) -> bool {
+        self.sample_rate = buffer_config.sample_rate;
+        true
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        let runtime = self.runtime.clone();
+        let editor_state = self.params.editor_state.clone();
+        let wad_path = self.wad_path.clone();
+        create_egui_editor(
+            editor_state.clone(),
+            DoomGui::default(),
+            |_, _| {},
+            move |ctx, _setter, state| {
+                if !runtime.started.load(Ordering::Acquire) {
+                    if let Some(path) = wad_path.as_ref() {
+                        let _ = runtime.start(path.clone(), editor_state.clone());
+                    }
+                }
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.heading("N-DOOM");
+                    ui.label("Freedoom • embedded game data • 640 × 400");
+                    if runtime.started.load(Ordering::Acquire) && !runtime.running.load(Ordering::Acquire) {
+                        ui.label("The game engine stopped. The bundled game data may be incompatible with this engine build.");
+                    }
+                    let events = ctx.input(|input| input.events.clone());
+                    let mouse_delta = ctx.input(|input| input.pointer.delta());
+                    let mouse_buttons = ctx.input(|input| {
+                        (if input.pointer.button_down(egui::PointerButton::Primary) { 1 } else { 0 })
+                        | (if input.pointer.button_down(egui::PointerButton::Secondary) { 2 } else { 0 })
+                    });
+                    if mouse_buttons != 0 && mouse_delta.x.abs() > 0.1 {
+                        unsafe { doomfl_push_mouse(mouse_delta.x as i32, mouse_delta.y as i32, mouse_buttons) };
+                    }
+                    for event in events {
+                        match event {
+                            egui::Event::Key { key, pressed, .. } => {
+                                if let Some(code) = doom_key(key) {
+                                    unsafe { doomfl_push_key(code, if pressed { 1 } else { 0 }) };
+                                }
+                            }
+                            egui::Event::PointerButton { button, pressed, .. } => {
+                                let code = match button {
+                                    egui::PointerButton::Primary => Some(0xa3),
+                                    egui::PointerButton::Secondary => Some(0xa2),
+                                    _ => None,
+                                };
+                                if let Some(code) = code {
+                                    unsafe { doomfl_push_key(code, if pressed { 1 } else { 0 }) };
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    let ctrl_now = ctx.input(|input| input.modifiers.ctrl);
+                    if ctrl_now != state.ctrl_down {
+                        state.ctrl_down = ctrl_now;
+                        unsafe { doomfl_push_key(0xa3, if ctrl_now { 1 } else { 0 }) };
+                    }
+                    if state.frame.len() != FRAME_PIXELS {
+                        state.frame.resize(FRAME_PIXELS, 0);
+                    }
+                    if runtime.started.load(Ordering::Acquire) {
+                        if !runtime.running.load(Ordering::Acquire) && state.status.is_empty() {
+                            state.status = "The engine stopped after an error. Check that the selected IWAD is valid.".into();
+                        }
+                        unsafe { doomfl_copy_frame(state.frame.as_mut_ptr(), state.frame.len()) };
+                        let pixels = state.frame.iter().map(|pixel| {
+                            Color32::from_rgb(
+                                ((pixel >> 16) & 0xff) as u8,
+                                ((pixel >> 8) & 0xff) as u8,
+                                (pixel & 0xff) as u8,
+                            )
+                        }).collect();
+                        let image = ColorImage {
+                            size: [FRAME_WIDTH, FRAME_HEIGHT],
+                            pixels,
+                        };
+                        if let Some(texture) = state.texture.as_mut() {
+                            texture.set(image, TextureOptions::NEAREST);
+                        } else {
+                            state.texture = Some(ctx.load_texture("doom-frame", image, TextureOptions::NEAREST));
+                        }
+                    }
+                    let available_width = ui.available_width().max(160.0);
+                    let game_size = Vec2::new(available_width, available_width * (FRAME_HEIGHT as f32 / FRAME_WIDTH as f32));
+                    if let Some(texture) = state.texture.as_ref() {
+                        ui.add(egui::Image::new((texture.id(), game_size)));
+                    } else {
+                        ui.allocate_ui_with_layout(
+                            game_size,
+                            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                            |ui| {
+                                ui.label("Starting DOOM…");
+                            },
+                        );
+                    }
+                    ui.small("Game data is built into this plugin. Resize the editor to scale the view; use WASD, arrows, Ctrl and Space.");
+                });
+                ctx.request_repaint_after(Duration::from_millis(33));
+            },
+        )
+    }
+
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        _context: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
+        let host_rate = self.sample_rate;
+        for mut frame in buffer.iter_samples() {
+            let mut game_left = 0.0f32;
+            let mut game_right = 0.0f32;
+            unsafe {
+                doomfl_audio_pull_frame(host_rate, &mut game_left, &mut game_right);
+            }
+            for (channel, sample) in frame.iter_mut().enumerate() {
+                match channel {
+                    0 => *sample += game_left,
+                    1 => *sample += game_right,
+                    _ => {}
+                }
+            }
+        }
+        ProcessStatus::Normal
+    }
+}
+
+impl ClapPlugin for DoomFl {
+    const CLAP_ID: &'static str = "com.whitedorikk.n-doom";
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("Classic DOOM inside a DAW");
+    const CLAP_MANUAL_URL: Option<&'static str> = Some("https://github.com/whitedorikk/DOOM-FL");
+    const CLAP_SUPPORT_URL: Option<&'static str> = Some("https://github.com/whitedorikk/DOOM-FL");
+    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Utility];
+}
+
+impl Vst3Plugin for DoomFl {
+    const VST3_CLASS_ID: [u8; 16] = *b"NDOOMVST3PLUGIN!";
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx];
+}
+
+nih_export_clap!(DoomFl);
+nih_export_vst3!(DoomFl);
