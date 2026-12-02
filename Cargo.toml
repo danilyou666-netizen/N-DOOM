@@ -1,0 +1,7 @@
+[workspace]
+members = ["plugin", "xtask"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "GPL-2.0-or-later"
