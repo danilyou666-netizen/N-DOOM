@@ -78,7 +78,18 @@ jobs:
           if (!(Test-Path $module)) { throw "NIH-plug VST3 module not found: $module" }
           $unexpected = Get-ChildItem -Path "$bundle/Contents/x86_64-win" -Filter "*.dll" | Where-Object { $_.Name -ne "N-DOOM.vst3" }
           if ($unexpected) { throw "Unexpected external DLL dependency found in VST3 bundle: $($unexpected.Name -join ', ')" }
-          $imports = (dumpbin /DEPENDENTS $module | Out-String)
+          $vswhere = "${env:ProgramFiles(x86)}\\Microsoft Visual Studio\\Installer\\vswhere.exe"
+          if (!(Test-Path $vswhere)) { throw "vswhere.exe was not found; cannot locate Visual C++ tools." }
+          $vs = & $vswhere -latest -products "*" -property installationPath
+          if (!$vs) { throw "Visual Studio Build Tools installation was not found." }
+          $dumpbin = Get-ChildItem (Join-Path $vs "VC\\Tools\\MSVC") -Directory |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName "bin\\Hostx64\\x64\\dumpbin.exe" } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+          if (!$dumpbin) { throw "dumpbin.exe was not found in the Visual C++ toolchain." }
+          $imports = (& $dumpbin /DEPENDENTS $module | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw "dumpbin failed to inspect VST3 dependencies." }
           if ($imports -match "VCRUNTIME140|MSVCP[0-9]+|api-ms-win-crt-") { throw "The VST3 still imports the dynamic Microsoft CRT. Static CRT linking failed." }
           Write-Host "Verified: no dynamic Microsoft Visual C++ runtime imports."
           Copy-Item README.md "$bundle/README.txt"
