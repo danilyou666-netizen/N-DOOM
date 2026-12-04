@@ -12,6 +12,8 @@ fn main() {
     let patched_system = out_dir.join("doomfl_i_system.c");
     let upstream_sdl_sound = engine.join("i_sdlsound.c");
     let patched_sdl_sound = out_dir.join("doomfl_i_sdlsound.c");
+    let upstream_main = engine.join("d_main.c");
+    let patched_main = out_dir.join("doomfl_d_main.c");
     let compat_include = out_dir.join("compat");
     fs::create_dir_all(&compat_include).expect("Could not create MSVC compatibility include directory");
     fs::write(
@@ -22,6 +24,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", platform.display());
     println!("cargo:rerun-if-changed={}", upstream_system.display());
     println!("cargo:rerun-if-changed={}", upstream_sdl_sound.display());
+    println!("cargo:rerun-if-changed={}", upstream_main.display());
     println!("cargo:rerun-if-changed={}", engine.join("Makefile.win").display());
 
     let vcpkg_root = PathBuf::from(env::var("VCPKG_ROOT")
@@ -51,6 +54,19 @@ fn main() {
         panic!("Expected fatal exit call was not found in DoomGeneric i_system.c");
     }
     fs::write(&patched_system, patched).expect("Could not write patched Doom system source");
+
+    // Open the main menu immediately instead of letting the attract-mode demo
+    // take over the screen before the player has interacted with the plugin.
+    let main_source = fs::read_to_string(&upstream_main)
+        .expect("DoomGeneric d_main.c is missing");
+    let menu_start = main_source.replace(
+        "    D_AdvanceDemo ();\n}",
+        "    D_AdvanceDemo ();\n    M_StartControlPanel ();\n}",
+    );
+    if menu_start == main_source {
+        panic!("Could not patch D_StartTitle to show the main menu on startup");
+    }
+    fs::write(&patched_main, menu_start).expect("Could not write patched Doom main source");
 
     // Use SDL_mixer's normal Doom sound/music implementation, but direct its
     // SDL device to the dummy backend. Mix_SetPostMix copies the final mix into
@@ -92,6 +108,10 @@ fn main() {
         if stem == "doomgeneric_win" { continue; }
         if stem == "i_system" {
             build.file(&patched_system);
+            continue;
+        }
+        if stem == "d_main" {
+            build.file(&patched_main);
             continue;
         }
         let source = engine.join(format!("{stem}.c"));
