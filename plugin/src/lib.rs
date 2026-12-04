@@ -108,6 +108,7 @@ struct DoomGui {
     texture: Option<TextureHandle>,
     frame: Vec<u32>,
     ctrl_down: bool,
+    game_focused: bool,
 }
 
 struct DoomFl {
@@ -233,7 +234,6 @@ impl Plugin for DoomFl {
                     if mouse_buttons != 0 && mouse_delta.x.abs() > 0.1 {
                         unsafe { doomfl_push_mouse(mouse_delta.x as i32, mouse_delta.y as i32, mouse_buttons) };
                     }
-                    // Keyboard forwarding is gated by focus on the game view below.
                     if state.frame.len() != FRAME_PIXELS {
                         state.frame.resize(FRAME_PIXELS, 0);
                     }
@@ -262,7 +262,28 @@ impl Plugin for DoomFl {
                     let available_width = ui.available_width().max(160.0);
                     let game_size = Vec2::new(available_width, available_width * (FRAME_HEIGHT as f32 / FRAME_WIDTH as f32));
                     if let Some(texture) = state.texture.as_ref() {
-                        ui.add(egui::Image::new((texture.id(), game_size)));
+                        let response = ui.add(
+                            egui::Image::new((texture.id(), game_size))
+                                .sense(egui::Sense::click_and_drag()),
+                        );
+                        if response.clicked() {
+                            state.game_focused = true;
+                            response.request_focus();
+                        }
+                        if state.game_focused {
+                            for event in events {
+                                if let egui::Event::Key { key, pressed, .. } = event {
+                                    if let Some(code) = doom_key(key) {
+                                        unsafe { doomfl_push_key(code, if pressed { 1 } else { 0 }); }
+                                    }
+                                }
+                            }
+                            let ctrl_now = ctx.input(|input| input.modifiers.ctrl);
+                            if ctrl_now != state.ctrl_down {
+                                state.ctrl_down = ctrl_now;
+                                unsafe { doomfl_push_key(0xa3, if ctrl_now { 1 } else { 0 }); }
+                            }
+                        }
                     } else {
                         ui.allocate_ui_with_layout(
                             game_size,
