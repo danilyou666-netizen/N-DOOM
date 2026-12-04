@@ -60,8 +60,8 @@ fn main() {
     let main_source = fs::read_to_string(&upstream_main)
         .expect("DoomGeneric d_main.c is missing");
     let menu_start = main_source.replace(
-        "    D_AdvanceDemo ();\n}",
-        "    D_AdvanceDemo ();\n    M_StartControlPanel ();\n}",
+        "    demosequence = -1;",
+        "    demosequence = -1;\n    M_StartControlPanel ();",
     );
     if menu_start == main_source {
         panic!("Could not patch D_StartTitle to show the main menu on startup");
