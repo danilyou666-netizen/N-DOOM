@@ -109,7 +109,21 @@ jobs:
           if (Test-Path $stderr) { Get-Content $stderr }
           if ($process.ExitCode -ne 0) { throw "pluginval rejected N-DOOM VST3 (exit code $($process.ExitCode))" }
 
-      - name: Verify and package VST3 bundle
+      - name: Build Steinberg VST3 validator
+        shell: pwsh
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
+          cmake -S vst3sdk -B vst3sdk-build -G "Visual Studio 17 2022" -A x64 -DSMTG_CREATE_PLUGIN_LINK=0
+          if ($LASTEXITCODE -ne 0) { throw "Could not configure Steinberg VST3 SDK validator." }
+          cmake --build vst3sdk-build --config Release --target validator --parallel
+          if ($LASTEXITCODE -ne 0) { throw "Could not build Steinberg VST3 validator." }
+          $validator = Get-ChildItem vst3sdk-build -Filter validator.exe -Recurse | Where-Object { $_.FullName -match "Release" } | Select-Object -First 1
+          if (!$validator) { throw "Steinberg validator.exe was not produced." }
+          $module = (Resolve-Path "target/bundled/N-DOOM.vst3").Path
+          & $validator.FullName $module
+          if ($LASTEXITCODE -ne 0) { throw "Steinberg VST3 validator rejected N-DOOM." }
+
+      - name: Verify and prepare VST3 bundle
         shell: pwsh
         run: |
           $bundle = "target/bundled/N-DOOM.vst3"
@@ -132,11 +146,10 @@ jobs:
           if ($imports -match "VCRUNTIME140|MSVCP[0-9]+|api-ms-win-crt-") { throw "The VST3 still imports the dynamic Microsoft CRT. Static CRT linking failed." }
           Write-Host "Verified: no dynamic Microsoft Visual C++ runtime imports."
           Copy-Item README.md "$bundle/README.txt"
-          Compress-Archive -Path $bundle -DestinationPath "N-DOOM-Windows-x64.zip" -Force
 
       - name: Upload VST3 artifact
         uses: actions/upload-artifact@v4
         with:
           name: N-DOOM-Windows-x64
-          path: N-DOOM-Windows-x64.zip
+          path: target/bundled/N-DOOM.vst3/
           if-no-files-found: error
