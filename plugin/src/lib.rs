@@ -233,31 +233,7 @@ impl Plugin for DoomFl {
                     if mouse_buttons != 0 && mouse_delta.x.abs() > 0.1 {
                         unsafe { doomfl_push_mouse(mouse_delta.x as i32, mouse_delta.y as i32, mouse_buttons) };
                     }
-                    for event in events {
-                        match event {
-                            egui::Event::Key { key, pressed, .. } => {
-                                if let Some(code) = doom_key(key) {
-                                    unsafe { doomfl_push_key(code, if pressed { 1 } else { 0 }) };
-                                }
-                            }
-                            egui::Event::PointerButton { button, pressed, .. } => {
-                                let code = match button {
-                                    egui::PointerButton::Primary => Some(0xa3),
-                                    egui::PointerButton::Secondary => Some(0xa2),
-                                    _ => None,
-                                };
-                                if let Some(code) = code {
-                                    unsafe { doomfl_push_key(code, if pressed { 1 } else { 0 }) };
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    let ctrl_now = ctx.input(|input| input.modifiers.ctrl);
-                    if ctrl_now != state.ctrl_down {
-                        state.ctrl_down = ctrl_now;
-                        unsafe { doomfl_push_key(0xa3, if ctrl_now { 1 } else { 0 }) };
-                    }
+                    // Keyboard forwarding is gated by focus on the game view below.
                     if state.frame.len() != FRAME_PIXELS {
                         state.frame.resize(FRAME_PIXELS, 0);
                     }
