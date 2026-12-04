@@ -270,19 +270,21 @@ impl Plugin for DoomFl {
                             state.game_focused = true;
                             response.request_focus();
                         }
-                        if state.game_focused {
-                            for event in events {
-                                if let egui::Event::Key { key, pressed, .. } = event {
-                                    if let Some(code) = doom_key(key) {
-                                        unsafe { doomfl_push_key(code, if pressed { 1 } else { 0 }); }
-                                    }
+                        // Do not gate keyboard input on an egui image-focus flag:
+                        // FL Studio's embedded editor does not always deliver focus
+                        // transitions to image widgets, which otherwise makes the game
+                        // appear completely unresponsive.
+                        for event in events {
+                            if let egui::Event::Key { key, pressed, .. } = event {
+                                if let Some(code) = doom_key(key) {
+                                    unsafe { doomfl_push_key(code, if pressed { 1 } else { 0 }); }
                                 }
                             }
-                            let ctrl_now = ctx.input(|input| input.modifiers.ctrl);
-                            if ctrl_now != state.ctrl_down {
-                                state.ctrl_down = ctrl_now;
-                                unsafe { doomfl_push_key(0xa3, if ctrl_now { 1 } else { 0 }); }
-                            }
+                        }
+                        let ctrl_now = ctx.input(|input| input.modifiers.ctrl);
+                        if ctrl_now != state.ctrl_down {
+                            state.ctrl_down = ctrl_now;
+                            unsafe { doomfl_push_key(0xa3, if ctrl_now { 1 } else { 0 }); }
                         }
                     } else {
                         ui.allocate_ui_with_layout(
@@ -293,7 +295,22 @@ impl Plugin for DoomFl {
                             },
                         );
                     }
-                    ui.small("Game data is built into this plugin. Resize the editor to scale the view; use WASD, arrows, Ctrl and Space.");
+                    ui.horizontal(|ui| {
+                        ui.label("Menu / game controls:");
+                        if ui.button("↑").clicked() {
+                            unsafe { doomfl_push_key(0xad, 1); doomfl_push_key(0xad, 0); }
+                        }
+                        if ui.button("↓").clicked() {
+                            unsafe { doomfl_push_key(0xaf, 1); doomfl_push_key(0xaf, 0); }
+                        }
+                        if ui.button("Select").clicked() {
+                            unsafe { doomfl_push_key(13, 1); doomfl_push_key(13, 0); }
+                        }
+                        if ui.button("Back").clicked() {
+                            unsafe { doomfl_push_key(27, 1); doomfl_push_key(27, 0); }
+                        }
+                    });
+                    ui.small("Game data is built into this plugin. Use the buttons or keyboard: arrows / WASD, Enter, Esc, Ctrl and Space.");
                 });
                 ctx.request_repaint_after(Duration::from_millis(33));
             },
