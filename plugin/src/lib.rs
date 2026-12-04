@@ -67,6 +67,7 @@ impl GameRuntime {
         }
         self.running.store(true, Ordering::Release);
         let running = self.running.clone();
+        // Keep the CString allocation alive while the C engine reads its pointer.
         let handle = thread::Builder::new()
             .name("N-DOOM engine".into())
             .spawn(move || {
@@ -176,7 +177,7 @@ fn doom_key(key: egui::Key) -> Option<u8> {
 impl Plugin for DoomFl {
     const NAME: &'static str = "N-DOOM";
     const VENDOR: &'static str = "WhiteDorikk";
-    const URL: &'static str = "https://github.com/whitedorikk/DOOM-FL";
+    const URL: &'static str = "https://github.com/danilyou666-netizen/N-DOOM";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
@@ -328,10 +329,10 @@ impl Plugin for DoomFl {
 }
 
 impl ClapPlugin for DoomFl {
-    const CLAP_ID: &'static str = "com.whitedorikk.n-doom";
+    const CLAP_ID: &'static str = "com.danilyou666.n-doom";
     const CLAP_DESCRIPTION: Option<&'static str> = Some("Classic DOOM inside a DAW");
-    const CLAP_MANUAL_URL: Option<&'static str> = Some("https://github.com/whitedorikk/DOOM-FL");
-    const CLAP_SUPPORT_URL: Option<&'static str> = Some("https://github.com/whitedorikk/DOOM-FL");
+    const CLAP_MANUAL_URL: Option<&'static str> = Some("https://github.com/danilyou666-netizen/N-DOOM");
+    const CLAP_SUPPORT_URL: Option<&'static str> = Some("https://github.com/danilyou666-netizen/N-DOOM");
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Utility];
 }
 
