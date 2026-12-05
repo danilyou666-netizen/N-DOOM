@@ -220,7 +220,9 @@ impl Plugin for DoomFl {
                         let _ = runtime.start(path.clone(), editor_state.clone());
                     }
                 }
-                egui::CentralPanel::default().show(ctx, |ui| {
+                nih_plug_egui::resizable_window::ResizableWindow::new("n-doom-resize")
+                    .min_size([720.0, 560.0])
+                    .show(ctx, &editor_state, |ui| {
                     ui.heading("N-DOOM");
                     ui.label("Freedoom • embedded game data • 640 × 400");
                     if runtime.started.load(Ordering::Acquire) && !runtime.running.load(Ordering::Acquire) {
@@ -261,6 +263,11 @@ impl Plugin for DoomFl {
                         );
                         if response.clicked() {
                             state.game_focused = true;
+                        }
+                        // Keep keyboard focus on the game surface while the plugin
+                        // editor is open. FL Studio's embedded editor can otherwise
+                        // move focus back to the host after the mouse click.
+                        if state.game_focused {
                             response.request_focus();
                         }
                         // Forward relative pointer motion and button transitions to
