@@ -274,6 +274,23 @@ impl Plugin for DoomFl {
                         // DoomGeneric. The upstream i_input.c mouse path is patched
                         // at build time to turn these into native ev_mouse events.
                         let pointer_inside = response.hovered() || response.dragged();
+                        // Preserve every button edge from egui's event stream. Sampling
+                        // button_down() alone can miss a fast click between two frames.
+                        let mut event_buttons = state.last_mouse_buttons;
+                        for event in &events {
+                            if let egui::Event::PointerButton { pos, button, pressed, .. } = event {
+                                let mask = match button {
+                                    egui::PointerButton::Primary => 1,
+                                    egui::PointerButton::Secondary => 2,
+                                    egui::PointerButton::Middle => 4,
+                                    _ => 0,
+                                };
+                                if mask != 0 && (response.rect.contains(*pos) || event_buttons != 0) {
+                                    if *pressed { event_buttons |= mask; } else { event_buttons &= !mask; }
+                                    unsafe { doomfl_push_mouse(0, 0, event_buttons); }
+                                }
+                            }
+                        }
                         let (mouse_delta, mouse_buttons) = ctx.input(|input| {
                             let buttons =
                                 (if input.pointer.button_down(egui::PointerButton::Primary) { 1 } else { 0 })
@@ -281,17 +298,16 @@ impl Plugin for DoomFl {
                                 | (if input.pointer.button_down(egui::PointerButton::Middle) { 4 } else { 0 });
                             (input.pointer.delta(), buttons)
                         });
-                        if pointer_inside {
+                        if pointer_inside || event_buttons != 0 || state.last_mouse_buttons != 0 {
                             if mouse_delta.x.abs() > 0.01 || mouse_delta.y.abs() > 0.01
-                                || mouse_buttons != state.last_mouse_buttons
+                                || mouse_buttons != event_buttons
                             {
                                 unsafe {
                                     doomfl_push_mouse(mouse_delta.x.round() as i32, mouse_delta.y.round() as i32, mouse_buttons);
                                 }
                             }
                             state.last_mouse_buttons = mouse_buttons;
-                        } else if state.last_mouse_buttons != 0 {
-                            unsafe { doomfl_push_mouse(0, 0, 0); }
+                        } else {
                             state.last_mouse_buttons = 0;
                         }
                         // Do not gate keyboard input on an egui image-focus flag:
