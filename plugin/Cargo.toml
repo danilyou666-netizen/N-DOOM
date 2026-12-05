@@ -1,6 +1,10 @@
 [package]
 name = "n-doom"
 version = "0.2.0"
+authors = ["TG: @n_applications"]
+description = "Classic DOOM VST3 supported by N-Tune. TG: @n_applications"
+repository = "https://github.com/danilyou666-netizen/N-DOOM"
+homepage = "https://t.me/n_applications"
 edition.workspace = true
 license.workspace = true
 build = "build.rs"
