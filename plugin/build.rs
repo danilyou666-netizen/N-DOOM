@@ -120,7 +120,7 @@ fn main() {
     let function_close = function_close
         .expect("DoomGeneric I_GetEvent() closing brace was not found");
     let mut patched_input_text = input_source.clone();
-    patched_input_text.insert_str(function_close, &format!("\\n{}\\n", mouse_poll));
+    patched_input_text.insert_str(function_close, &format!("\n{}\n", mouse_poll));
     fs::write(&patched_input, patched_input_text)
         .expect("Could not write patched Doom input source");
 
