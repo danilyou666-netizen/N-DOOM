@@ -14,6 +14,8 @@ fn main() {
     let patched_sdl_sound = out_dir.join("doomfl_i_sdlsound.c");
     let upstream_main = engine.join("d_main.c");
     let patched_main = out_dir.join("doomfl_d_main.c");
+    let upstream_input = engine.join("i_input.c");
+    let patched_input = out_dir.join("doomfl_i_input.c");
     let compat_include = out_dir.join("compat");
     fs::create_dir_all(&compat_include).expect("Could not create MSVC compatibility include directory");
     fs::write(
@@ -25,6 +27,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", upstream_system.display());
     println!("cargo:rerun-if-changed={}", upstream_sdl_sound.display());
     println!("cargo:rerun-if-changed={}", upstream_main.display());
+    println!("cargo:rerun-if-changed={}", upstream_input.display());
     println!("cargo:rerun-if-changed={}", engine.join("Makefile.win").display());
 
     let vcpkg_root = PathBuf::from(env::var("VCPKG_ROOT")
@@ -67,6 +70,39 @@ fn main() {
         panic!("Could not patch D_StartTitle to show the main menu on startup");
     }
     fs::write(&patched_main, menu_start).expect("Could not write patched Doom main source");
+
+    // Bridge host mouse motion and buttons into Doom's native ev_mouse events.
+    // The upstream DoomGeneric i_input.c has SDL mouse handling commented out,
+    // so simply forwarding pointer deltas from Rust would otherwise do nothing.
+    let input_source = fs::read_to_string(&upstream_input)
+        .expect("DoomGeneric i_input.c is missing");
+    let mouse_poll = r#"
+    {
+        extern void DG_GetMouse(int *dx, int *dy, int *buttons);
+        static int previous_buttons = 0;
+        int mouse_dx = 0, mouse_dy = 0, mouse_buttons = 0;
+        DG_GetMouse(&mouse_dx, &mouse_dy, &mouse_buttons);
+        if (mouse_dx != 0 || mouse_dy != 0 || mouse_buttons != previous_buttons)
+        {
+            event.type = ev_mouse;
+            event.data1 = mouse_buttons;
+            event.data2 = mouse_dx;
+            event.data3 = -mouse_dy;
+            D_PostEvent(&event);
+            previous_buttons = mouse_buttons;
+        }
+    }
+"#;
+    let input_anchor = "    }\n\n\n                /*\n            case SDL_MOUSEMOTION:";
+    if !input_source.contains(input_anchor) {
+        panic!("Could not find DoomGeneric input event insertion point for mouse support");
+    }
+    let patched_input_text = input_source.replace(
+        input_anchor,
+        &format!("    }}\n{}\n\n                /*\n            case SDL_MOUSEMOTION:", mouse_poll),
+    );
+    fs::write(&patched_input, patched_input_text)
+        .expect("Could not write patched Doom input source");
 
     // Use SDL_mixer's normal Doom sound/music implementation, but direct its
     // SDL device to the dummy backend. Mix_SetPostMix copies the final mix into
@@ -112,6 +148,10 @@ fn main() {
         }
         if stem == "d_main" {
             build.file(&patched_main);
+            continue;
+        }
+        if stem == "i_input" {
+            build.file(&patched_input);
             continue;
         }
         let source = engine.join(format!("{stem}.c"));
