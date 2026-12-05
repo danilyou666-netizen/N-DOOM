@@ -9,13 +9,16 @@
 #define DOOMFL_PIXELS (DOOMGENERIC_RESX * DOOMGENERIC_RESY)
 #define DOOMFL_KEY_QUEUE 128
 static uint32_t g_frame[DOOMFL_PIXELS];
-static CRITICAL_SECTION g_frame_lock, g_key_lock;
+static CRITICAL_SECTION g_frame_lock, g_key_lock, g_mouse_lock;
 static int g_locks_ready = 0;
 static jmp_buf g_engine_recovery;
 static volatile LONG g_recovery_ready = 0;
 static unsigned short g_keys[DOOMFL_KEY_QUEUE];
 static unsigned int g_key_read = 0, g_key_write = 0;
-static volatile LONG g_mouse_dx = 0, g_mouse_dy = 0, g_mouse_buttons = 0;
+#define DOOMFL_MOUSE_QUEUE 256
+typedef struct { int dx, dy, buttons; } doomfl_mouse_event;
+static doomfl_mouse_event g_mouse_events[DOOMFL_MOUSE_QUEUE];
+static unsigned int g_mouse_read = 0, g_mouse_write = 0;
 extern void doomgeneric_Create(int argc, char **argv);
 extern void doomgeneric_Tick(void);
 extern void I_ShutdownSound(void);
@@ -27,6 +30,7 @@ void doomfl_engine_error_exit(void) {
 void DG_Init(void) {
     InitializeCriticalSection(&g_frame_lock);
     InitializeCriticalSection(&g_key_lock);
+    InitializeCriticalSection(&g_mouse_lock);
     g_locks_ready = 1;
     memset(g_frame, 0, sizeof(g_frame));
 }
@@ -39,10 +43,21 @@ void DG_DrawFrame(void) {
 void DG_SleepMs(uint32_t ms) { Sleep(ms); }
 uint32_t DG_GetTicksMs(void) { return (uint32_t)GetTickCount(); }
 void DG_SetWindowTitle(const char *title) { (void)title; }
-void DG_GetMouse(int *dx, int *dy, int *buttons) {
-    if (dx) *dx = (int)InterlockedExchange(&g_mouse_dx, 0);
-    if (dy) *dy = (int)InterlockedExchange(&g_mouse_dy, 0);
-    if (buttons) *buttons = (int)InterlockedCompareExchange(&g_mouse_buttons, 0, 0);
+int DG_GetMouse(int *dx, int *dy, int *buttons) {
+    doomfl_mouse_event item;
+    if (!g_locks_ready) return 0;
+    EnterCriticalSection(&g_mouse_lock);
+    if (g_mouse_read == g_mouse_write) {
+        LeaveCriticalSection(&g_mouse_lock);
+        return 0;
+    }
+    item = g_mouse_events[g_mouse_read];
+    g_mouse_read = (g_mouse_read + 1) % DOOMFL_MOUSE_QUEUE;
+    LeaveCriticalSection(&g_mouse_lock);
+    if (dx) *dx = item.dx;
+    if (dy) *dy = item.dy;
+    if (buttons) *buttons = item.buttons;
+    return 1;
 }
 
 int DG_GetKey(int *pressed, unsigned char *doomKey) {
@@ -82,9 +97,24 @@ __declspec(dllexport) int doomfl_engine_tick(void) {
     return 1;
 }
 __declspec(dllexport) void doomfl_push_mouse(int dx, int dy, int buttons) {
-    InterlockedExchangeAdd(&g_mouse_dx, dx);
-    InterlockedExchangeAdd(&g_mouse_dy, dy);
-    InterlockedExchange(&g_mouse_buttons, buttons);
+    unsigned int next;
+    if (!g_locks_ready) return;
+    EnterCriticalSection(&g_mouse_lock);
+    next = (g_mouse_write + 1) % DOOMFL_MOUSE_QUEUE;
+    if (next == g_mouse_read) {
+        /* Preserve the latest button state and accumulated movement if the
+           UI produces events faster than the engine can consume them. */
+        unsigned int last = (g_mouse_write + DOOMFL_MOUSE_QUEUE - 1) % DOOMFL_MOUSE_QUEUE;
+        g_mouse_events[last].dx += dx;
+        g_mouse_events[last].dy += dy;
+        g_mouse_events[last].buttons = buttons;
+    } else {
+        g_mouse_events[g_mouse_write].dx = dx;
+        g_mouse_events[g_mouse_write].dy = dy;
+        g_mouse_events[g_mouse_write].buttons = buttons;
+        g_mouse_write = next;
+    }
+    LeaveCriticalSection(&g_mouse_lock);
 }
 __declspec(dllexport) void doomfl_push_key(unsigned char key, int pressed);
 static int g_mouse_turn_accum = 0;
