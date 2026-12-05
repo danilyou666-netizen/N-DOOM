@@ -39,6 +39,12 @@ void DG_DrawFrame(void) {
 void DG_SleepMs(uint32_t ms) { Sleep(ms); }
 uint32_t DG_GetTicksMs(void) { return (uint32_t)GetTickCount(); }
 void DG_SetWindowTitle(const char *title) { (void)title; }
+void DG_GetMouse(int *dx, int *dy, int *buttons) {
+    if (dx) *dx = (int)InterlockedExchange(&g_mouse_dx, 0);
+    if (dy) *dy = (int)InterlockedExchange(&g_mouse_dy, 0);
+    if (buttons) *buttons = (int)InterlockedCompareExchange(&g_mouse_buttons, 0, 0);
+}
+
 int DG_GetKey(int *pressed, unsigned char *doomKey) {
     unsigned short item;
     if (!g_locks_ready) return 0;
