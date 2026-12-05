@@ -62,8 +62,8 @@ jobs:
             "Name": "N-DOOM",
             "Version": "0.2.0.0",
             "Factory Info": {
-              "Vendor": "WhiteDorikk",
-              "URL": "https://github.com/danilyou666-netizen/N-DOOM",
+              "Vendor": "TG: @n_applications",
+              "URL": "https://t.me/n_applications",
               "E-Mail": "",
               "Flags": {
                 "Unicode": true,
@@ -76,7 +76,7 @@ jobs:
                 "CID": "4E444F4F4D56535433504C5547494E21",
                 "Category": "Audio Module Class",
                 "Name": "N-DOOM",
-                "Vendor": "WhiteDorikk",
+                "Vendor": "TG: @n_applications",
                 "Version": "0.2.0.0",
                 "SDKVersion": "VST 3.7.0",
                 "Sub Categories": ["Fx"],
