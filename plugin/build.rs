@@ -78,18 +78,15 @@ fn main() {
         .expect("DoomGeneric i_input.c is missing");
     let mouse_poll = r#"
     {
-        extern void DG_GetMouse(int *dx, int *dy, int *buttons);
-        static int previous_buttons = 0;
+        extern int DG_GetMouse(int *dx, int *dy, int *buttons);
         int mouse_dx = 0, mouse_dy = 0, mouse_buttons = 0;
-        DG_GetMouse(&mouse_dx, &mouse_dy, &mouse_buttons);
-        if (mouse_dx != 0 || mouse_dy != 0 || mouse_buttons != previous_buttons)
+        while (DG_GetMouse(&mouse_dx, &mouse_dy, &mouse_buttons))
         {
             event.type = ev_mouse;
             event.data1 = mouse_buttons;
             event.data2 = mouse_dx;
             event.data3 = -mouse_dy;
             D_PostEvent(&event);
-            previous_buttons = mouse_buttons;
         }
     }
 "#;
