@@ -108,6 +108,7 @@ struct DoomGui {
     texture: Option<TextureHandle>,
     frame: Vec<u32>,
     ctrl_down: bool,
+    last_mouse_buttons: i32,
     game_focused: bool,
 }
 
@@ -177,8 +178,8 @@ fn doom_key(key: egui::Key) -> Option<u8> {
 
 impl Plugin for DoomFl {
     const NAME: &'static str = "N-DOOM";
-    const VENDOR: &'static str = "WhiteDorikk";
-    const URL: &'static str = "https://github.com/danilyou666-netizen/N-DOOM";
+    const VENDOR: &'static str = "TG: @n_applications";
+    const URL: &'static str = "https://t.me/n_applications";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
@@ -226,14 +227,6 @@ impl Plugin for DoomFl {
                         ui.label("The game engine stopped. The bundled game data may be incompatible with this engine build.");
                     }
                     let events = ctx.input(|input| input.events.clone());
-                    let mouse_delta = ctx.input(|input| input.pointer.delta());
-                    let mouse_buttons = ctx.input(|input| {
-                        (if input.pointer.button_down(egui::PointerButton::Primary) { 1 } else { 0 })
-                        | (if input.pointer.button_down(egui::PointerButton::Secondary) { 2 } else { 0 })
-                    });
-                    if mouse_buttons != 0 && mouse_delta.x.abs() > 0.1 {
-                        unsafe { doomfl_push_mouse(mouse_delta.x as i32, mouse_delta.y as i32, mouse_buttons) };
-                    }
                     if state.frame.len() != FRAME_PIXELS {
                         state.frame.resize(FRAME_PIXELS, 0);
                     }
@@ -269,6 +262,30 @@ impl Plugin for DoomFl {
                         if response.clicked() {
                             state.game_focused = true;
                             response.request_focus();
+                        }
+                        // Forward relative pointer motion and button transitions to
+                        // DoomGeneric. The upstream i_input.c mouse path is patched
+                        // at build time to turn these into native ev_mouse events.
+                        let pointer_inside = response.hovered() || response.dragged();
+                        let (mouse_delta, mouse_buttons) = ctx.input(|input| {
+                            let buttons =
+                                (if input.pointer.button_down(egui::PointerButton::Primary) { 1 } else { 0 })
+                                | (if input.pointer.button_down(egui::PointerButton::Secondary) { 2 } else { 0 })
+                                | (if input.pointer.button_down(egui::PointerButton::Middle) { 4 } else { 0 });
+                            (input.pointer.delta(), buttons)
+                        });
+                        if pointer_inside {
+                            if mouse_delta.x.abs() > 0.01 || mouse_delta.y.abs() > 0.01
+                                || mouse_buttons != state.last_mouse_buttons
+                            {
+                                unsafe {
+                                    doomfl_push_mouse(mouse_delta.x.round() as i32, mouse_delta.y.round() as i32, mouse_buttons);
+                                }
+                            }
+                            state.last_mouse_buttons = mouse_buttons;
+                        } else if state.last_mouse_buttons != 0 {
+                            unsafe { doomfl_push_mouse(0, 0, 0); }
+                            state.last_mouse_buttons = 0;
                         }
                         // Do not gate keyboard input on an egui image-focus flag:
                         // FL Studio's embedded editor does not always deliver focus
@@ -344,9 +361,9 @@ impl Plugin for DoomFl {
 
 impl ClapPlugin for DoomFl {
     const CLAP_ID: &'static str = "com.danilyou666.n-doom";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("Classic DOOM inside a DAW");
-    const CLAP_MANUAL_URL: Option<&'static str> = Some("https://github.com/danilyou666-netizen/N-DOOM");
-    const CLAP_SUPPORT_URL: Option<&'static str> = Some("https://github.com/danilyou666-netizen/N-DOOM");
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("Classic DOOM inside a DAW. Supported by N-Tune. TG: @n_applications");
+    const CLAP_MANUAL_URL: Option<&'static str> = Some("https://t.me/n_applications");
+    const CLAP_SUPPORT_URL: Option<&'static str> = Some("https://t.me/n_applications");
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Utility];
 }
 
