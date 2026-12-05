@@ -93,14 +93,34 @@ fn main() {
         }
     }
 "#;
-    let input_anchor = "    }\n\n\n                /*\n            case SDL_MOUSEMOTION:";
-    if !input_source.contains(input_anchor) {
-        panic!("Could not find DoomGeneric input event insertion point for mouse support");
+    // Insert at the end of I_GetEvent() by matching its braces instead of
+    // depending on whitespace/comment formatting in the pinned upstream file.
+    let function_start = input_source
+        .find("void I_GetEvent(void)")
+        .expect("DoomGeneric I_GetEvent() function was not found");
+    let function_open = input_source[function_start..]
+        .find('{')
+        .map(|offset| function_start + offset)
+        .expect("DoomGeneric I_GetEvent() opening brace was not found");
+    let mut depth = 0i32;
+    let mut function_close = None;
+    for (offset, byte) in input_source.as_bytes().iter().enumerate().skip(function_open) {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    function_close = Some(offset);
+                    break;
+                }
+            }
+            _ => {}
+        }
     }
-    let patched_input_text = input_source.replace(
-        input_anchor,
-        &format!("    }}\n{}\n\n                /*\n            case SDL_MOUSEMOTION:", mouse_poll),
-    );
+    let function_close = function_close
+        .expect("DoomGeneric I_GetEvent() closing brace was not found");
+    let mut patched_input_text = input_source.clone();
+    patched_input_text.insert_str(function_close, &format!("\\n{}\\n", mouse_poll));
     fs::write(&patched_input, patched_input_text)
         .expect("Could not write patched Doom input source");
 
