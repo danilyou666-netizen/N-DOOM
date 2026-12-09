@@ -22,6 +22,48 @@ const FRAME_HEIGHT: usize = 400;
 const FRAME_PIXELS: usize = FRAME_WIDTH * FRAME_HEIGHT;
 const EMBEDDED_WAD: &[u8] = include_bytes!(env!("DOOM_WAD_PATH"));
 
+#[cfg(target_os = "windows")]
+#[link(name = "user32")]
+extern "system" {
+    fn GetAsyncKeyState(vkey: i32) -> i16;
+    fn GetForegroundWindow() -> *mut std::ffi::c_void;
+    fn GetWindowThreadProcessId(hwnd: *mut std::ffi::c_void, process_id: *mut u32) -> u32;
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentProcessId() -> u32;
+}
+
+#[cfg(target_os = "windows")]
+fn poll_native_keyboard(state: &mut DoomGui) {
+    // Poll only while the plugin's game surface has been clicked and FL Studio
+    // is the foreground process. This bypasses hosts that swallow egui key events.
+    const KEYS: [(i32, u8); 18] = [
+        (0x26, 0xad), (0x28, 0xaf), (0x25, 0xac), (0x27, 0xae),
+        (0x1b, 27), (0x0d, 13), (0x09, 9), (0x20, 0xa2),
+        (0x11, 0xa3), (0x10, 0xb6),
+        (0x57, b'w'), (0x41, b'a'), (0x53, b's'), (0x44, b'd'),
+        (0x45, b'e'), (0x51, b'q'), (0x46, b'f'), (0x52, b'r'),
+    ];
+    let hwnd = unsafe { GetForegroundWindow() };
+    let mut foreground_pid = 0u32;
+    if !hwnd.is_null() {
+        unsafe { GetWindowThreadProcessId(hwnd, &mut foreground_pid); }
+    }
+    let capture = state.game_focused
+        && !hwnd.is_null()
+        && foreground_pid == unsafe { GetCurrentProcessId() };
+    for (index, (virtual_key, doom_key)) in KEYS.iter().enumerate() {
+        let down = capture && (unsafe { GetAsyncKeyState(*virtual_key) } & 0x8000) != 0;
+        if down != state.native_keys[index] {
+            unsafe { doomfl_push_key(*doom_key, if down { 1 } else { 0 }); }
+            state.native_keys[index] = down;
+        }
+    }
+}
+
 fn embedded_wad_path() -> Result<String, String> {
     let path: PathBuf = std::env::temp_dir().join(format!("doomfl-freedoom1-{}.wad", std::process::id()));
     if !path.is_file() {
@@ -107,7 +149,7 @@ struct DoomGui {
     status: String,
     texture: Option<TextureHandle>,
     frame: Vec<u32>,
-    ctrl_down: bool,
+    native_keys: [bool; 18],
     last_mouse_buttons: i32,
     game_focused: bool,
 }
@@ -310,22 +352,10 @@ impl Plugin for DoomFl {
                         } else {
                             state.last_mouse_buttons = 0;
                         }
-                        // Do not gate keyboard input on an egui image-focus flag:
-                        // FL Studio's embedded editor does not always deliver focus
-                        // transitions to image widgets, which otherwise makes the game
-                        // appear completely unresponsive.
-                        for event in events {
-                            if let egui::Event::Key { key, pressed, .. } = event {
-                                if let Some(code) = doom_key(key) {
-                                    unsafe { doomfl_push_key(code, if pressed { 1 } else { 0 }); }
-                                }
-                            }
-                        }
-                        let ctrl_now = ctx.input(|input| input.modifiers.ctrl);
-                        if ctrl_now != state.ctrl_down {
-                            state.ctrl_down = ctrl_now;
-                            unsafe { doomfl_push_key(0xa3, if ctrl_now { 1 } else { 0 }); }
-                        }
+                        // Read native Windows key state because some DAW hosts
+                        // consume keyboard messages before egui receives them.
+                        #[cfg(target_os = "windows")]
+                        poll_native_keyboard(state);
                     } else {
                         ui.allocate_ui_with_layout(
                             game_size,
