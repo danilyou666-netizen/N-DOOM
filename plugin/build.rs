@@ -161,7 +161,10 @@ fn main() {
         panic!("Could not patch the upstream key-up queue break");
     }
     let mut patched_input_text = keyup_drained;
-    patched_input_text.insert_str(function_close, &format!("\n{}\n", mouse_poll));
+    // The key-up patch shortens the source before the insertion point.
+    let removed_before_close = input_source.len() - patched_input_text.len();
+    let adjusted_function_close = function_close - removed_before_close;
+    patched_input_text.insert_str(adjusted_function_close, &format!("\n{}\n", mouse_poll));
     fs::write(&patched_input, patched_input_text)
         .expect("Could not write patched Doom input source");
 
