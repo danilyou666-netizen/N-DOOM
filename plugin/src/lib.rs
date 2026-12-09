@@ -195,28 +195,6 @@ impl Drop for DoomFl {
     }
 }
 
-fn doom_key(key: egui::Key) -> Option<u8> {
-    use egui::Key::*;
-    Some(match key {
-        ArrowRight => 0xae,
-        ArrowLeft => 0xac,
-        ArrowUp => 0xad,
-        ArrowDown => 0xaf,
-        Escape => 27,
-        Enter => 13,
-        Tab => 9,
-        Space => 0xa2,
-        W => b'w',
-        A => b'a',
-        S => b's',
-        D => b'd',
-        E => b'e',
-        Q => b'q',
-        F => b'f',
-        R => b'r',
-        _ => return None,
-    })
-}
 
 impl Plugin for DoomFl {
     const NAME: &'static str = "N-DOOM";
@@ -321,6 +299,9 @@ impl Plugin for DoomFl {
                         let mut event_buttons = state.last_mouse_buttons;
                         for event in &events {
                             if let egui::Event::PointerButton { pos, button, pressed, .. } = event {
+                                if *pressed && !response.rect.contains(*pos) {
+                                    state.game_focused = false;
+                                }
                                 let mask = match button {
                                     egui::PointerButton::Primary => 1,
                                     egui::PointerButton::Secondary => 2,
