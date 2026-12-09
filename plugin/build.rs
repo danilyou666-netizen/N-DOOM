@@ -80,27 +80,48 @@ fn main() {
     {
         extern int DG_GetMouse(int *dx, int *dy, int *buttons);
         extern boolean menuactive;
-        int mouse_dx = 0, mouse_dy = 0, mouse_buttons = 0;
-        while (DG_GetMouse(&mouse_dx, &mouse_dy, &mouse_buttons))
+        static int mouse_remainder_x = 0, mouse_remainder_y = 0;
+        static int previous_buttons = 0;
+        int raw_dx = 0, raw_dy = 0, mouse_buttons = previous_buttons;
+        int dx = 0, dy = 0, next_buttons = 0;
+        while (DG_GetMouse(&dx, &dy, &next_buttons))
         {
-            // Doom's menu converts relative mouse movement into navigation
-            // steps at a 30-unit threshold. The host editor reports larger,
-            // high-resolution deltas, so scale them down while a menu is open.
-            // This keeps mouse navigation available without skipping entries.
-            if (menuactive) {
-                mouse_dx /= 4;
-                mouse_dy /= 4;
-                if (mouse_dx > 8) mouse_dx = 8;
-                if (mouse_dx < -8) mouse_dx = -8;
-                if (mouse_dy > 8) mouse_dy = 8;
-                if (mouse_dy < -8) mouse_dy = -8;
+            raw_dx += dx;
+            raw_dy += dy;
+            if (next_buttons != mouse_buttons) {
+                event.type = ev_mouse;
+                event.data1 = next_buttons;
+                event.data2 = 0;
+                event.data3 = 0;
+                D_PostEvent(&event);
+                mouse_buttons = next_buttons;
             }
+        }
+        if (menuactive) {
+            raw_dx += mouse_remainder_x;
+            raw_dy += mouse_remainder_y;
+            dx = raw_dx / 4;
+            dy = raw_dy / 4;
+            mouse_remainder_x = raw_dx - dx * 4;
+            mouse_remainder_y = raw_dy - dy * 4;
+            if (dx > 8) dx = 8;
+            if (dx < -8) dx = -8;
+            if (dy > 8) dy = 8;
+            if (dy < -8) dy = -8;
+        } else {
+            dx = raw_dx;
+            dy = raw_dy;
+            mouse_remainder_x = 0;
+            mouse_remainder_y = 0;
+        }
+        if (dx != 0 || dy != 0 || mouse_buttons != previous_buttons) {
             event.type = ev_mouse;
             event.data1 = mouse_buttons;
-            event.data2 = mouse_dx;
-            event.data3 = -mouse_dy;
+            event.data2 = dx;
+            event.data3 = -dy;
             D_PostEvent(&event);
         }
+        previous_buttons = mouse_buttons;
     }
 "#;
     // Insert at the end of I_GetEvent() by matching its braces instead of
@@ -129,7 +150,17 @@ fn main() {
     }
     let function_close = function_close
         .expect("DoomGeneric I_GetEvent() closing brace was not found");
-    let mut patched_input_text = input_source.clone();
+    // Drain every queued key transition in one frame; upstream stops after
+    // the first key-up and can leave key events backed up.
+    let keyup_break = "                D_PostEvent(&event);\n            }\n            break;\n        }";
+    let keyup_drained = input_source.replace(
+        keyup_break,
+        "                D_PostEvent(&event);\n            }\n        }",
+    );
+    if keyup_drained == input_source {
+        panic!("Could not patch the upstream key-up queue break");
+    }
+    let mut patched_input_text = keyup_drained;
     patched_input_text.insert_str(function_close, &format!("\n{}\n", mouse_poll));
     fs::write(&patched_input, patched_input_text)
         .expect("Could not write patched Doom input source");
