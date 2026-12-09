@@ -79,9 +79,18 @@ fn main() {
     let mouse_poll = r#"
     {
         extern int DG_GetMouse(int *dx, int *dy, int *buttons);
+        extern boolean menuactive;
         int mouse_dx = 0, mouse_dy = 0, mouse_buttons = 0;
         while (DG_GetMouse(&mouse_dx, &mouse_dy, &mouse_buttons))
         {
+            // Vanilla Doom treats relative mouse motion in menus as repeated
+            // up/down/left/right commands after a 30-unit threshold. In an
+            // embedded editor this causes the highlighted item to skip.
+            // Keep menu navigation click-based; preserve relative motion in-game.
+            if (menuactive) {
+                mouse_dx = 0;
+                mouse_dy = 0;
+            }
             event.type = ev_mouse;
             event.data1 = mouse_buttons;
             event.data2 = mouse_dx;
