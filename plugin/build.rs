@@ -83,13 +83,17 @@ fn main() {
         int mouse_dx = 0, mouse_dy = 0, mouse_buttons = 0;
         while (DG_GetMouse(&mouse_dx, &mouse_dy, &mouse_buttons))
         {
-            // Vanilla Doom treats relative mouse motion in menus as repeated
-            // up/down/left/right commands after a 30-unit threshold. In an
-            // embedded editor this causes the highlighted item to skip.
-            // Keep menu navigation click-based; preserve relative motion in-game.
+            // Doom's menu converts relative mouse movement into navigation
+            // steps at a 30-unit threshold. The host editor reports larger,
+            // high-resolution deltas, so scale them down while a menu is open.
+            // This keeps mouse navigation available without skipping entries.
             if (menuactive) {
-                mouse_dx = 0;
-                mouse_dy = 0;
+                mouse_dx /= 4;
+                mouse_dy /= 4;
+                if (mouse_dx > 8) mouse_dx = 8;
+                if (mouse_dx < -8) mouse_dx = -8;
+                if (mouse_dy > 8) mouse_dy = 8;
+                if (mouse_dy < -8) mouse_dy = -8;
             }
             event.type = ev_mouse;
             event.data1 = mouse_buttons;
