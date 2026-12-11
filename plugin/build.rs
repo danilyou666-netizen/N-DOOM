@@ -150,8 +150,20 @@ fn main() {
     }
     let function_close = function_close
         .expect("DoomGeneric I_GetEvent() closing brace was not found");
-    // Keep upstream keyboard event processing unchanged here. The native
-    // Windows keyboard polling is implemented in the Rust editor layer.
+    // Drain both key-down and key-up events in one engine frame. The pinned
+    // upstream loop breaks after the first key-up, throttling queued input.
+    let keyup_pos = input_source
+        .find("event.type = ev_keyup;")
+        .expect("DoomGeneric key-up event block was not found");
+    let break_rel = input_source[keyup_pos..]
+        .find("break;")
+        .expect("DoomGeneric key-up loop break was not found");
+    let break_pos = keyup_pos + break_rel;
+    let mut patched_input_text = input_source.clone();
+    patched_input_text.replace_range(
+        break_pos..break_pos + "break;".len(),
+        "/* drain all queued key events */",
+    );
     let mut patched_input_text = input_source.clone();
     patched_input_text.insert_str(function_close, &format!("\n{}\n", mouse_poll));
     fs::write(&patched_input, patched_input_text)
