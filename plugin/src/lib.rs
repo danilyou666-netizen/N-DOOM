@@ -37,9 +37,8 @@ extern "system" {
 }
 
 #[cfg(target_os = "windows")]
-fn poll_native_keyboard(state: &mut DoomGui) {
-    // Poll only while the plugin's game surface has been clicked and FL Studio
-    // is the foreground process. This bypasses hosts that swallow egui key events.
+fn poll_native_keyboard(native_keys: &mut [bool; 18], capture: bool) {
+    // Poll on the engine thread at frame rate, not at the slower GUI repaint rate.
     const KEYS: [(i32, u8); 18] = [
         (0x26, 0xad), (0x28, 0xaf), (0x25, 0xac), (0x27, 0xae),
         (0x1b, 27), (0x0d, 13), (0x09, 9), (0x20, 0xa2),
@@ -47,19 +46,11 @@ fn poll_native_keyboard(state: &mut DoomGui) {
         (0x57, b'w'), (0x41, b'a'), (0x53, b's'), (0x44, b'd'),
         (0x45, b'e'), (0x51, b'q'), (0x46, b'f'), (0x52, b'r'),
     ];
-    let hwnd = unsafe { GetForegroundWindow() };
-    let mut foreground_pid = 0u32;
-    if !hwnd.is_null() {
-        unsafe { GetWindowThreadProcessId(hwnd, &mut foreground_pid); }
-    }
-    let capture = state.game_focused
-        && !hwnd.is_null()
-        && foreground_pid == unsafe { GetCurrentProcessId() };
     for (index, (virtual_key, doom_key)) in KEYS.iter().enumerate() {
         let down = capture && ((unsafe { GetAsyncKeyState(*virtual_key) } as u16) & 0x8000u16) != 0;
-        if down != state.native_keys[index] {
+        if down != native_keys[index] {
             unsafe { doomfl_push_key(*doom_key, if down { 1 } else { 0 }); }
-            state.native_keys[index] = down;
+            native_keys[index] = down;
         }
     }
 }
@@ -86,6 +77,7 @@ struct GameRuntime {
     started: AtomicBool,
     running: Arc<AtomicBool>,
     thread: std::sync::Mutex<Option<thread::JoinHandle<()>>>,
+    keyboard_focus: Arc<AtomicBool>,
 }
 
 impl Default for GameRuntime {
@@ -94,6 +86,7 @@ impl Default for GameRuntime {
             started: AtomicBool::new(false),
             running: Arc::new(AtomicBool::new(false)),
             thread: std::sync::Mutex::new(None),
+            keyboard_focus: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -109,6 +102,7 @@ impl GameRuntime {
         }
         self.running.store(true, Ordering::Release);
         let running = self.running.clone();
+        let keyboard_focus = self.keyboard_focus.clone();
         // Keep the CString allocation alive while the C engine reads its pointer.
         let handle = thread::Builder::new()
             .name("N-DOOM engine".into())
@@ -118,14 +112,28 @@ impl GameRuntime {
                     running.store(false, Ordering::Release);
                     return;
                 }
+                let mut native_keys = [false; 18];
                 while running.load(Ordering::Acquire) {
                     if editor_state.is_open() {
+                        #[cfg(target_os = "windows")]
+                        {
+                            let hwnd = unsafe { GetForegroundWindow() };
+                            let mut foreground_pid = 0u32;
+                            if !hwnd.is_null() {
+                                unsafe { GetWindowThreadProcessId(hwnd, &mut foreground_pid); }
+                            }
+                            let capture = keyboard_focus.load(Ordering::Acquire)
+                                && !hwnd.is_null()
+                                && foreground_pid == unsafe { GetCurrentProcessId() };
+                            poll_native_keyboard(&mut native_keys, capture);
+                        }
                         if unsafe { doomfl_engine_tick() } == 0 {
                             running.store(false, Ordering::Release);
                             break;
                         }
                         thread::sleep(Duration::from_millis(1));
                     } else {
+                        keyboard_focus.store(false, Ordering::Release);
                         thread::sleep(Duration::from_millis(50));
                     }
                 }
@@ -149,7 +157,6 @@ struct DoomGui {
     status: String,
     texture: Option<TextureHandle>,
     frame: Vec<u32>,
-    native_keys: [bool; 18],
     last_mouse_buttons: i32,
     game_focused: bool,
 }
@@ -333,10 +340,8 @@ impl Plugin for DoomFl {
                         } else {
                             state.last_mouse_buttons = 0;
                         }
-                        // Read native Windows key state because some DAW hosts
-                        // consume keyboard messages before egui receives them.
-                        #[cfg(target_os = "windows")]
-                        poll_native_keyboard(state);
+                        // The engine thread polls while this surface owns focus.
+                        runtime.keyboard_focus.store(state.game_focused, Ordering::Release);
                     } else {
                         ui.allocate_ui_with_layout(
                             game_size,
