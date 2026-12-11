@@ -150,21 +150,10 @@ fn main() {
     }
     let function_close = function_close
         .expect("DoomGeneric I_GetEvent() closing brace was not found");
-    // Drain every queued key transition in one frame; upstream stops after
-    // the first key-up and can leave key events backed up.
-    let keyup_break = "                D_PostEvent(&event);\n            }\n            break;\n        }";
-    let keyup_drained = input_source.replace(
-        keyup_break,
-        "                D_PostEvent(&event);\n            }\n        }",
-    );
-    if keyup_drained == input_source {
-        panic!("Could not patch the upstream key-up queue break");
-    }
-    let mut patched_input_text = keyup_drained;
-    // The key-up patch shortens the source before the insertion point.
-    let removed_before_close = input_source.len() - patched_input_text.len();
-    let adjusted_function_close = function_close - removed_before_close;
-    patched_input_text.insert_str(adjusted_function_close, &format!("\n{}\n", mouse_poll));
+    // Keep upstream keyboard event processing unchanged here. The native
+    // Windows keyboard polling is implemented in the Rust editor layer.
+    let mut patched_input_text = input_source.clone();
+    patched_input_text.insert_str(function_close, &format!("\n{}\n", mouse_poll));
     fs::write(&patched_input, patched_input_text)
         .expect("Could not write patched Doom input source");
 
