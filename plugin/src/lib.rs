@@ -56,7 +56,7 @@ fn poll_native_keyboard(state: &mut DoomGui) {
         && !hwnd.is_null()
         && foreground_pid == unsafe { GetCurrentProcessId() };
     for (index, (virtual_key, doom_key)) in KEYS.iter().enumerate() {
-        let down = capture && (unsafe { GetAsyncKeyState(*virtual_key) } & 0x8000) != 0;
+        let down = capture && ((unsafe { GetAsyncKeyState(*virtual_key) } as u16) & 0x8000u16) != 0;
         if down != state.native_keys[index] {
             unsafe { doomfl_push_key(*doom_key, if down { 1 } else { 0 }); }
             state.native_keys[index] = down;
